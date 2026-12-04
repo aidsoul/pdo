@@ -1,76 +1,152 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
-use Aidsoul\Pdo\Db;
+use Aidsoul\Pdo\RawExpression;
+use Generator;
+use stdClass;
 
 /**
- * Select operator interface
+ * Select query builder contract.
+ *
+ * @author aidsoul <work-aidsoul@outlook.com>
+ * @license MIT
  */
 interface SelectInterface extends OperationInterface, WhereInterface
 {
     /**
-     * @param \Aidsoul\Pdo\Db $dbh
-     * @param array $columns
+     * Enables or disables SELECT DISTINCT.
      */
-    public function __construct(Db $dbh, array $columns = ['*']);
+    public function distinct(bool $distinct = true): static;
 
     /**
-     * @return boolean|array
+     * Sets the target table for the SELECT query.
      */
-    public function fetch(): bool|array;
+    public function from(string $table): static;
 
     /**
-     * @return boolean|array
+     * Adds an INNER JOIN (either chained with on() or inline with 4 arguments).
      */
-    public function fetchAll(): bool|array;
+    public function join(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static;
 
     /**
-     * @param string $table
-     * @return Select
+     * Adds a LEFT JOIN.
      */
-    public function from(string $table = ''): Select;
+    public function leftJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static;
 
     /**
-     * @param string $rightTable
-     * @return Select
+     * Adds a RIGHT JOIN.
      */
-    public function join(string $rightTable = ''): Select;
+    public function rightJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static;
 
     /**
-     * @param string $rightTable
-     * @return Select
+     * Adds a FULL JOIN.
      */
-    public function leftJoin(string $rightTable = ''): Select;
+    public function fullJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static;
 
     /**
-     * @param integer $limit
-     * @return Select
+     * Adds a CROSS JOIN.
      */
-    public function limit(int $limit = 0): Select;
+    public function crossJoin(string $rightTable): static;
 
     /**
-     * @param integer $offset
-     * @return Select
+     * Defines the ON condition for the pending JOIN clause.
      */
-    public function offset(int $offset = 0): Select;
+    public function on(string $leftColumn, string $rightColumn, string $operator = '='): static;
 
     /**
-     * @param string $leftColumn
-     * @param string $rightColumn
-     * @return Select
+     * Adds GROUP BY columns.
+     *
+     * @param string|RawExpression|array<int, string|RawExpression> $columns
      */
-    public function on(string $leftColumn = '', string $rightColumn = ''): Select;
+    public function groupBy(string|RawExpression|array $columns): static;
 
     /**
-     * @param array $columns
-     * @return Select
+     * Adds a HAVING condition.
      */
-    public function orderBy(array $columns = ['id' => 'ASC']): Select;
+    public function having(
+        string|RawExpression $column,
+        string $operator,
+        mixed $value = null,
+        string $boolean = 'AND'
+    ): static;
 
     /**
-     * @param string $rightTable
-     * @return Select
+     * Adds an OR HAVING condition.
      */
-    public function rightJoin(string $rightTable = ''): Select;
+    public function orHaving(string|RawExpression $column, string $operator, mixed $value = null): static;
+
+    /**
+     * Adds ORDER BY clauses (either ['col' => 'ASC', ...] or ('col', 'DESC')).
+     *
+     * @param array<string, string>|string $columns
+     * @param string                       $direction
+     */
+    public function orderBy(array|string $columns, string $direction = 'ASC'): static;
+
+    /**
+     * Sets the maximum number of rows to return.
+     */
+    public function limit(int $limit): static;
+
+    /**
+     * Sets the number of rows to skip.
+     */
+    public function offset(int $offset): static;
+
+    /**
+     * Fetches the next row from the executed result set.
+     *
+     * @return array<string|int, mixed>|object|false
+     */
+    public function fetch(?int $mode = null): array|object|false;
+
+    /**
+     * Fetches all remaining rows from the executed result set.
+     *
+     * @return array<int, mixed>
+     */
+    public function fetchAll(?int $mode = null): array;
+
+    /**
+     * Fetches a single column value from the next row.
+     */
+    public function fetchColumn(int $column = 0): mixed;
+
+    /**
+     * Fetches the next row as an object of the given class.
+     *
+     * @param class-string       $class
+     * @param array<int, mixed>  $constructorArgs
+     */
+    public function fetchObject(string $class = stdClass::class, array $constructorArgs = []): object|false;
+
+    /**
+     * Streams rows lazily one at a time using a generator.
+     *
+     * @return Generator<int, mixed>
+     */
+    public function cursor(?int $mode = null): Generator;
 }

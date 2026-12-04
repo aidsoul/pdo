@@ -1,213 +1,431 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
+use Aidsoul\Pdo\Conditions\Join;
+use Aidsoul\Pdo\Conditions\JoinInterface;
+use Aidsoul\Pdo\Conditions\Where;
+use Aidsoul\Pdo\Conditions\WhereInterface as ConditionWhereInterface;
 use Aidsoul\Pdo\Connect;
 use Aidsoul\Pdo\Db;
-use Aidsoul\Pdo\Conditions\Join;
+use Aidsoul\Pdo\Exceptions\QueryException;
+use Aidsoul\Pdo\RawExpression;
+use Aidsoul\Pdo\SqlQuoter;
+use Generator;
+use PDO;
+use PDOStatement;
+use stdClass;
 
 /**
- * Class for constructing a select data request 
+ * Class for constructing and executing SELECT queries.
  *
  * @author aidsoul <work-aidsoul@outlook.com>
  * @license MIT
  */
 class Select extends Connect implements SelectInterface
 {
-    /**
-     * 
-     */
     use WhereTrait;
 
-    /**
-     * @var array
-     */
-    private array $query = [];
+    /** @var array<int, string|RawExpression> */
+    private array $columns = ['*'];
+
+    private bool $distinct = false;
+
+    private string $table = '';
+
+    /** @var array<int, JoinInterface> */
+    private array $joins = [];
+
+    /** @var array{type: string, rightTable: string}|null */
+    private ?array $pendingJoin = null;
+
+    /** @var array<int, string|RawExpression> */
+    private array $groupByColumns = [];
+
+    /** @var array<int, ConditionWhereInterface> */
+    private array $havingConditions = [];
+
+    /** @var array<int, mixed> */
+    private array $havingParams = [];
+
+    /** @var array<int, array{column: string, direction: string}> */
+    private array $orderByClauses = [];
+
+    private ?int $limitValue = null;
+
+    private ?int $offsetValue = null;
 
     /**
-     * Temporary data storage
-     * 
-     * @var array
+     * @param PDO|Db                           $dbh
+     * @param array<int, string|RawExpression> $columns
+     * @param SqlQuoter|null                   $quoter
      */
-    private array $trush;
-
-    /**
-     * @var object
-     */
-    private object $reply;
-
-    /**
-     * @param \Aidsoul\Pdo\Db $dbh
-     * @param array $columns
-     */
-    public function __construct(Db $dbh, array $columns = ['*'])
+    public function __construct(PDO|Db $dbh, array $columns = ['*'], ?SqlQuoter $quoter = null)
     {
-        parent::__construct($dbh);
-        $this->query['columns'] = $columns;
+        parent::__construct($dbh, $quoter);
+        $this->columns = $columns !== [] ? array_values($columns) : ['*'];
     }
 
-    /**
-     * @param string $table
-     * @return Select
-     */
-    public function from(string $table = ''): Select
+    public function distinct(bool $distinct = true): static
     {
-        $this->query['table'] = $table;
+        $this->distinct = $distinct;
 
         return $this;
     }
 
-    /**
-     * @param string $joinType
-     * @param string $rightTable
-     * @return void
-     */
-    private function patternJoin(string $joinType, string $rightTable)
+    public function from(string $table): static
     {
-        $this->trush['type'] = $joinType;
-        $this->trush['rightTable'] = $rightTable;
-    }
+        if (trim($table) === '') {
+            throw new QueryException('Table name cannot be empty.');
+        }
 
-    /**
-     * @param string $rightTable
-     * @return Select
-     */
-    public function join(string $rightTable = ''): Select
-    {
-        $this->patternJoin('join', $rightTable);
+        $this->table = $table;
 
         return $this;
     }
 
-    /**
-     * @param string $rightTable
-     * @return Select
-     */
-    public function leftJoin(string $rightTable = ''): Select
+    public function join(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static {
+        return $this->addJoin('JOIN', $rightTable, $leftColumn, $operator, $rightColumn);
+    }
+
+    public function leftJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static {
+        return $this->addJoin('LEFT JOIN', $rightTable, $leftColumn, $operator, $rightColumn);
+    }
+
+    public function rightJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static {
+        return $this->addJoin('RIGHT JOIN', $rightTable, $leftColumn, $operator, $rightColumn);
+    }
+
+    public function fullJoin(
+        string $rightTable,
+        ?string $leftColumn = null,
+        ?string $operator = null,
+        ?string $rightColumn = null
+    ): static {
+        return $this->addJoin('FULL JOIN', $rightTable, $leftColumn, $operator, $rightColumn);
+    }
+
+    public function crossJoin(string $rightTable): static
     {
-        $this->patternJoin('left', $rightTable);
+        $this->ensureNoPendingJoin();
+        $this->joins[] = Join::cross($rightTable);
 
         return $this;
     }
 
-    /**
-     * @param string $rightTable
-     * @return Select
-     */
-    public function rightJoin(string $rightTable = ''): Select
+    public function on(string $leftColumn, string $rightColumn, string $operator = '='): static
     {
-        $this->patternJoin('left', $rightTable);
+        if ($this->pendingJoin === null) {
+            throw new QueryException('on() must be called immediately after a join() method.');
+        }
 
-        return $this;
-    }
-
-    /**
-     * @param string $leftColumn
-     * @param string $rightColumn
-     * @return Select
-     */
-    public function on(string $leftColumn = '', string $rightColumn = ''): Select
-    {
-        $join = new Join(
-            $this->query['table'],
-            $this->trush['rightTable'],
-            $leftColumn,
-            $rightColumn
+        $this->joins[] = new Join(
+            rightTable: $this->pendingJoin['rightTable'],
+            leftTable: $this->table !== '' ? $this->table : null,
+            leftColumn: $leftColumn,
+            rightColumn: $rightColumn,
+            type: $this->pendingJoin['type'],
+            operator: $operator
         );
-        $joinType = $this->trush['type'];
-        $join->$joinType();
-        $this->query['join'][] = $join->get();
+
+        $this->pendingJoin = null;
 
         return $this;
     }
 
     /**
-     * @param integer $limit
-     * @return Select
+     * @param string|RawExpression|array<int, string|RawExpression> $columns
      */
-    public function limit(int $limit = 0): Select
+    public function groupBy(string|RawExpression|array $columns): static
     {
-        $this->query['limit'][] = "LIMIT {$limit}";
+        $items = is_array($columns) ? $columns : [$columns];
+        if ($items === []) {
+            throw new QueryException('groupBy() requires at least one column.');
+        }
+
+        foreach ($items as $column) {
+            $this->groupByColumns[] = $column;
+        }
 
         return $this;
     }
 
-    /**
-     * @param integer $limit
-     * @return Select
-     */
-    public function offset(int $offset = 0): Select
-    {
-        $this->query['limit'][] = "OFFSET {$offset}";
+    public function having(
+        string|RawExpression $column,
+        string $operator,
+        mixed $value = null,
+        string $boolean = 'AND'
+    ): static {
+        $condition = Where::comparison($column, $operator, $value, $boolean, $this->getQuoter());
+        $this->havingConditions[] = $condition;
+        foreach ($condition->getParams() as $param) {
+            $this->havingParams[] = $param;
+        }
 
         return $this;
     }
 
-    /**
-     * @param array $columns
-     * @return Select
-     */
-    public function orderBy(array $columns = ['id' => 'ASC']): Select
+    public function orHaving(string|RawExpression $column, string $operator, mixed $value = null): static
     {
-        $this->query['orderBy'][] = "ORDER BY";
-        foreach ($columns as $k => $v) {
-            if ($v == $columns[array_key_last($columns)]) {
-                $this->query['orderBy'][] = "{$k} {$v}";
-            } else {
-                $this->query['orderBy'][] = "{$k} {$v},";
+        return $this->having($column, $operator, $value, 'OR');
+    }
+
+    /**
+     * @param array<string, string>|string $columns
+     * @param string                       $direction
+     */
+    public function orderBy(array|string $columns, string $direction = 'ASC'): static
+    {
+        $quoter = $this->getQuoter();
+
+        if (is_string($columns)) {
+            $this->orderByClauses[] = [
+                'column' => $columns,
+                'direction' => $quoter->validateDirection($direction),
+            ];
+
+            return $this;
+        }
+
+        if ($columns === []) {
+            throw new QueryException('orderBy() requires at least one column.');
+        }
+
+        foreach ($columns as $column => $dir) {
+            $this->orderByClauses[] = [
+                'column' => (string) $column,
+                'direction' => $quoter->validateDirection($dir),
+            ];
+        }
+
+        return $this;
+    }
+
+    public function limit(int $limit): static
+    {
+        if ($limit < 0) {
+            throw new QueryException('LIMIT must be greater than or equal to 0.');
+        }
+
+        $this->limitValue = $limit;
+
+        return $this;
+    }
+
+    public function offset(int $offset): static
+    {
+        if ($offset < 0) {
+            throw new QueryException('OFFSET must be greater than or equal to 0.');
+        }
+
+        $this->offsetValue = $offset;
+
+        return $this;
+    }
+
+    public function toSql(): string
+    {
+        if ($this->table === '') {
+            throw new QueryException('SELECT query requires a FROM table.');
+        }
+
+        $this->ensureNoPendingJoin();
+
+        $quoter = $this->getQuoter();
+        $formattedColumns = [];
+        foreach ($this->columns as $column) {
+            $formattedColumns[] = $column instanceof RawExpression
+                ? $column->getValue()
+                : $quoter->quoteColumn($column, true);
+        }
+
+        $selectKeyword = $this->distinct ? 'SELECT DISTINCT' : 'SELECT';
+        $parts = [
+            sprintf('%s %s FROM %s', $selectKeyword, implode(', ', $formattedColumns), $quoter->quoteTable($this->table)),
+        ];
+
+        if ($this->joins !== []) {
+            $joinSql = [];
+            foreach ($this->joins as $join) {
+                $joinSql[] = $join->toSql($quoter);
             }
+            $parts[] = implode(' ', $joinSql);
         }
+
+        $whereClause = $this->renderWhereClause();
+        if ($whereClause !== '') {
+            $parts[] = $whereClause;
+        }
+
+        if ($this->groupByColumns !== []) {
+            $groupCols = [];
+            foreach ($this->groupByColumns as $column) {
+                $groupCols[] = $column instanceof RawExpression
+                    ? $column->getValue()
+                    : $quoter->quoteColumn($column);
+            }
+            $parts[] = 'GROUP BY ' . implode(', ', $groupCols);
+        }
+
+        if ($this->havingConditions !== []) {
+            $havingSegments = [];
+            foreach ($this->havingConditions as $index => $condition) {
+                $sql = $condition->toSql($quoter);
+                $havingSegments[] = $index === 0 ? $sql : "{$condition->getBoolean()} {$sql}";
+            }
+            $parts[] = 'HAVING ' . implode(' ', $havingSegments);
+        }
+
+        if ($this->orderByClauses !== []) {
+            $orderSegments = [];
+            foreach ($this->orderByClauses as $clause) {
+                $orderSegments[] = $quoter->quoteColumn($clause['column']) . ' ' . $clause['direction'];
+            }
+            $parts[] = 'ORDER BY ' . implode(', ', $orderSegments);
+        }
+
+        if ($this->limitValue !== null) {
+            $parts[] = "LIMIT {$this->limitValue}";
+        }
+
+        if ($this->offsetValue !== null) {
+            $parts[] = "OFFSET {$this->offsetValue}";
+        }
+
+        return implode(' ', $parts);
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    public function getParams(): array
+    {
+        return array_merge($this->getWhereParams(), $this->havingParams);
+    }
+
+    /**
+     * @return array<string|int, mixed>|object|false
+     */
+    public function fetch(?int $mode = null): array|object|false
+    {
+        $stmt = $this->requireExecutedStatement();
+
+        return $mode !== null ? $stmt->fetch($mode) : $stmt->fetch();
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    public function fetchAll(?int $mode = null): array
+    {
+        $stmt = $this->requireExecutedStatement();
+
+        return $mode !== null ? $stmt->fetchAll($mode) : $stmt->fetchAll();
+    }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        return $this->requireExecutedStatement()->fetchColumn($column);
+    }
+
+    /**
+     * @param class-string      $class
+     * @param array<int, mixed> $constructorArgs
+     */
+    public function fetchObject(string $class = stdClass::class, array $constructorArgs = []): object|false
+    {
+        return $this->requireExecutedStatement()->fetchObject($class, $constructorArgs);
+    }
+
+    /**
+     * @return Generator<int, mixed>
+     */
+    public function cursor(?int $mode = null): Generator
+    {
+        $stmt = $this->requireExecutedStatement();
+
+        while (true) {
+            $row = $mode !== null ? $stmt->fetch($mode) : $stmt->fetch();
+            if ($row === false) {
+                break;
+            }
+
+            yield $row;
+        }
+    }
+
+    private function addJoin(
+        string $joinType,
+        string $rightTable,
+        ?string $leftColumn,
+        ?string $operator,
+        ?string $rightColumn
+    ): static {
+        $this->ensureNoPendingJoin();
+
+        if (trim($rightTable) === '') {
+            throw new QueryException('Joined table name cannot be empty.');
+        }
+
+        if ($leftColumn !== null || $operator !== null || $rightColumn !== null) {
+            if ($leftColumn === null || $operator === null || $rightColumn === null) {
+                throw new QueryException('Inline join requires $leftColumn, $operator, and $rightColumn.');
+            }
+
+            $this->joins[] = new Join(
+                rightTable: $rightTable,
+                leftTable: $this->table !== '' ? $this->table : null,
+                leftColumn: $leftColumn,
+                rightColumn: $rightColumn,
+                type: $joinType,
+                operator: $operator
+            );
+
+            return $this;
+        }
+
+        $this->pendingJoin = [
+            'type' => $joinType,
+            'rightTable' => $rightTable,
+        ];
 
         return $this;
     }
 
-    /**
-     * @return string
-     */
-    private function queryRender(): string
+    private function ensureNoPendingJoin(): void
     {
-        if (count($this->query['columns']) > 1) {
-            $columns = implode(', ', $this->query['columns']);
-        } else {
-            $columns = $this->query['columns'][0];
+        if ($this->pendingJoin !== null) {
+            throw new QueryException(sprintf(
+                'Incomplete %s on table "%s": missing on() condition.',
+                $this->pendingJoin['type'],
+                $this->pendingJoin['rightTable']
+            ));
+        }
+    }
+
+    private function requireExecutedStatement(): PDOStatement
+    {
+        if ($this->lastStatement === null) {
+            throw new QueryException('Query must be executed with execute() before fetching results.');
         }
 
-        $sql = "SELECT {$columns} FROM {$this->query['table']} ";
-        $sql .= implode(' ', $this->query['join'] ?? []) . ' ';
-        $sql .= implode(' ', $this->query['where'] ?? []) . ' ';
-        $sql .= implode(' ', $this->query['orderBy'] ?? []) . ' ';
-        $sql .= implode(' ', $this->query['limit'] ?? []);
-
-        return $sql;
-    }
-
-    /**
-     * @return Select
-     */
-    public function execute(): Select
-    {
-        try {
-            $this->reply = parent::executeQuery($this->queryRender(), $this->query['params'] ?? []);
-        } catch (\Exception $e) {
-            throw new \Exception($e->getMessage());
-        }
-
-        return $this;
-    }
-
-    /**
-     * @return boolean|array
-     */
-    public function fetch(): bool|array
-    {
-        return $this->reply->fetch();
-    }
-
-    /**
-     * @return boolean|array
-     */
-    public function fetchAll(): bool|array
-    {
-        return $this->reply->fetchAll();
+        return $this->lastStatement;
     }
 }
