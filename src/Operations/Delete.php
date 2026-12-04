@@ -1,12 +1,17 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
 use Aidsoul\Pdo\Connect;
 use Aidsoul\Pdo\Db;
+use Aidsoul\Pdo\Exceptions\QueryException;
+use Aidsoul\Pdo\SqlQuoter;
+use PDO;
 
 /**
- * Class for constructing a deletion data request
+ * Class for constructing and executing DELETE queries.
  *
  * @author aidsoul <work-aidsoul@outlook.com>
  * @license MIT
@@ -14,44 +19,47 @@ use Aidsoul\Pdo\Db;
 class Delete extends Connect implements DeleteInterface
 {
     use WhereTrait;
-    use ExecuteTrait;
 
-    /**
-     * Stores data to form the query
-     *
-     * @var array
-     */
-    private array $query = [];
+    private string $table = '';
 
-    /**
-     * @param \Aidsoul\Pdo\Db $dbh
-     */
-    public function __construct(Db $dbh)
+    public function __construct(PDO|Db $dbh, string $table = '', ?SqlQuoter $quoter = null)
     {
-        parent::__construct($dbh);
+        parent::__construct($dbh, $quoter);
+        $this->table = trim($table);
     }
 
-    /**
-     * Delete from table
-     *
-     * @param string $table
-     * @return Delete
-     */
-    public function from(string $table = ''): Delete
+    public function from(string $table): static
     {
-        $this->query['table'] = $table;
+        if (trim($table) === '') {
+            throw new QueryException('DELETE table name cannot be empty.');
+        }
+
+        $this->table = trim($table);
 
         return $this;
     }
 
-    /**
-     * @return string
-     */
-    private function queryRender(): string
+    public function toSql(): string
     {
-        $where = implode(' ', $this->query['where'] ?? []);
-        $sql = "DELETE FROM {$this->query['table']} {$where}";
+        if ($this->table === '') {
+            throw new QueryException('DELETE query requires a FROM table.');
+        }
+
+        $sql = sprintf('DELETE FROM %s', $this->getQuoter()->quoteTable($this->table));
+
+        $whereClause = $this->renderWhereClause();
+        if ($whereClause !== '') {
+            $sql .= ' ' . $whereClause;
+        }
 
         return $sql;
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    public function getParams(): array
+    {
+        return $this->getWhereParams();
     }
 }

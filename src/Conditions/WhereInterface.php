@@ -1,41 +1,38 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Conditions;
 
+use Aidsoul\Pdo\SqlQuoter;
+
 /**
- * Where operator interface
+ * Condition clause interface.
  *
+ * @author aidsoul <work-aidsoul@outlook.com>
  * @license MIT
- * @author name <email>
  */
 interface WhereInterface
 {
     /**
-     * @param string $column
-     * @param string $whereType
+     * Returns the boolean connector (`AND` or `OR`).
      */
-    public function __construct(
-        string $column = '',
-        string $whereType = '='
-    );
+    public function getBoolean(): string;
 
     /**
-     * @return void
+     * Renders the predicate SQL without the leading boolean connector.
      */
-    public function where(): void;
+    public function toSql(?SqlQuoter $quoter = null): string;
 
     /**
-     * @return void
+     * Alias for toSql().
      */
-    public function and(): void;
+    public function get(?SqlQuoter $quoter = null): string;
 
     /**
-     * @return void
+     * Returns bound parameter values in SQL order.
+     *
+     * @return array<int, mixed>
      */
-    public function or(): void;
-
-    /**
-     * @return string
-     */
-    public function get(): string;
+    public function getParams(): array;
 }

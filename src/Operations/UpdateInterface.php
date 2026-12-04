@@ -1,26 +1,26 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
-use Aidsoul\Pdo\Db;
-
 /**
- * Update operator interface
+ * Update query builder contract.
  *
- * @license MIT
  * @author aidsoul <work-aidsoul@outlook.com>
+ * @license MIT
  */
 interface UpdateInterface extends OperationInterface, WhereInterface
 {
     /**
-     * @param \Aidsoul\Pdo\Db $dbh
-     * @param string $table
+     * Sets the target table for the UPDATE query.
      */
-    public function __construct(Db $dbh, string $table = '');
+    public function table(string $table): static;
 
     /**
-     * @param array $columns
-     * @return Update
+     * Adds column-value assignments to the SET clause.
+     *
+     * @param array<string, mixed> $columns
      */
-    public function set(array $columns = ['id' => 1]): Update;
+    public function set(array $columns): static;
 }

@@ -1,32 +1,31 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
-use Aidsoul\Pdo\Db;
-
 /**
- * Insert operator interface
+ * Insert query builder contract.
  *
- * @license MIT
  * @author aidsoul <work-aidsoul@outlook.com>
+ * @license MIT
  */
 interface InsertInterface extends OperationInterface
 {
     /**
-     * @param \Aidsoul\Pdo\Db $dbh
-     * @param array $columns
+     * Sets the target table for the INSERT query.
      */
-    public function __construct(Db $dbh, array $columns = ['']);
+    public function into(string $table): static;
 
     /**
-     * @param string $table
-     * @return Insert
+     * Adds one row or multiple rows (batch insert) to insert.
+     *
+     * @param array<int|string, mixed> $values
      */
-    public function into(string $table = ''): Insert;
+    public function values(array $values): static;
 
     /**
-     * @param array $values
-     * @return Insert
+     * Returns the ID of the last inserted row or sequence value.
      */
-    public function values(array $values = ['value']): Insert;
+    public function lastInsertId(?string $name = null): string|false;
 }

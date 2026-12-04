@@ -1,46 +1,26 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Conditions;
 
+use Aidsoul\Pdo\SqlQuoter;
+
 /**
- * Join operator interface
- * 
+ * Join clause interface.
+ *
+ * @author aidsoul <work-aidsoul@outlook.com>
  * @license MIT
- * @author name <email>
  */
 interface JoinInterface
 {
+    /**
+     * Renders the JOIN clause using the given SQL quoter.
+     */
+    public function toSql(?SqlQuoter $quoter = null): string;
 
     /**
-     * @param string $leftTable
-     * @param string $rightTable
-     * @param string $leftColumn
-     * @param string $rightColumn
+     * Alias for toSql().
      */
-    public function __construct(
-        string $leftTable = '',
-        string $rightTable = '',
-        string $leftColumn = '',
-        string $rightColumn = ''
-    );
-
-    /**
-     * @return void
-     */
-    public function join(): void;
-
-    /**
-     * @return void
-     */
-    public function left(): void;
-
-    /**
-     * @return void
-     */
-    public function right(): void;
-
-    /**
-     * @return void
-     */
-    public function get(): string;
+    public function get(?SqlQuoter $quoter = null): string;
 }

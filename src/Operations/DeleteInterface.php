@@ -1,25 +1,19 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Aidsoul\Pdo\Operations;
 
-use Aidsoul\Pdo\Db;
-
 /**
- * Delete operator interface
+ * Delete query builder contract.
  *
+ * @author aidsoul <work-aidsoul@outlook.com>
  * @license MIT
- * @author name <email>
  */
 interface DeleteInterface extends OperationInterface, WhereInterface
 {
     /**
-     * @param \Aidsoul\Pdo\Db $dbh
+     * Sets the target table for the DELETE query.
      */
-    public function __construct(Db $dbh);
-
-    /**
-     * @param string $table
-     * @return Delete
-     */
-    public function from(string $table = ''): Delete;
+    public function from(string $table): static;
 }
